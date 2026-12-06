@@ -266,6 +266,47 @@ outline rather than a second colour.
   to Dim Ink at weight 500.
 - **Arrival:** a 1px amber `arrival` flag sits inline after the name.
 
+### Opened row
+
+- **The row is the link.** The name is a real anchor whose 1px-less hit area
+  stretches over the whole row, so a click anywhere opens it, while keyboard
+  users get one link per row and `aria-expanded` states the position. A mono
+  `+` / `−` mark closes the state cell as the visible affordance.
+- **State:** the opened row keeps the 3.5% ink tint and the mark turns from
+  Dim Ink to Ink. Keyboard focus draws the 2px amber outline around the whole
+  row, inset by 2px; the name itself draws no second ring.
+- **Behaviour:** the open row is a URL parameter, so it survives the 10 s
+  poll, a reload, and the back button; Escape closes it.
+
+### Detail band
+
+- **Shape:** another table row directly under the opened one, inset to the
+  Device column (114px) on the board and flush at phone width, closed by a
+  Rule Strong hairline. It never floats, never rounds, and never becomes a
+  card.
+- **Facts:** mono caps labels over mono data — Vendor, First seen, Last seen —
+  three columns on the board, two at phone width. The vendor is the only
+  value in the sans face.
+- **Stats line:** `median 0.42 ms · fastest 0.31 ms · slowest 14 ms ·
+  answered 1 221 of 1 290 scans` in 13px data with 11px caps labels, no new
+  type sizes.
+
+### Response chart
+
+- **Two aligned strips:** response time at 132px and presence at 16px, over
+  168 hourly columns (a week at the default five-minute scan interval), a
+  56px label gutter at left, day markers (7 D … NOW) below.
+- **Scale:** response time is logarithmic and sits on 1–2–5 steps just
+  outside the observed hourly means, so a quiet wired device and a sleepy
+  wireless one both read; hairline gridlines sit at those steps, labelled in
+  the gutter, and the caption states the range (`hourly mean · 2–50 ms ·
+  log scale`).
+- **Ink only:** response bars are Ink at 85%, presence ticks are Dim Ink,
+  empty hours are gaps. A column's tooltip states its absolute hour, mean and
+  answered count; the band's summary line carries the same numbers as text.
+- **Empty history:** a Device with no measured reply says so in one
+  sentence instead of drawing an empty frame.
+
 ### Refresh clock
 
 - **Shape:** right-aligned in the masthead: 26px mono value (`10 s`) over an
@@ -289,6 +330,11 @@ outline rather than a second colour.
   floor in both appearances.
 - **Do** treat daylight as an equal board: cool enamel ground, inverted flap
   cells, same amber signal.
+- **Do** keep the chart monochrome — Ink for response bars, Dim Ink for
+  presence — and scale latency logarithmically on 1–2–5 steps; a linear scale
+  lets one spike flatten the week.
+- **Do** build an opened row as another register row, under the same
+  hairlines, with the payload inset to the Device column.
 
 ### Don't:
 
@@ -300,3 +346,5 @@ outline rather than a second colour.
   that does not state a scan fact.
 - **Don't** load external fonts, icons or CDN assets; HTMX is vendored and the
   type is on the machine.
+- **Don't** let the opened band float, round, or gain a shadow: it is a row,
+  not a panel.

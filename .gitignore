@@ -5,6 +5,7 @@
 *.db-shm
 *.db-wal
 /.impeccable/config.local.json
+/.worktrees/
 
 /.opencode/
 /.impeccable/reference/

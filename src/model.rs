@@ -115,6 +115,20 @@ impl Inventory {
     }
 }
 
+/// How long per-Scan response history is kept. Long enough to read a week of
+/// behaviour, short enough that a full /24 stays a small table.
+pub const HISTORY_RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
+
+/// One recorded ARP reply from a Device in a Scan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Response {
+    /// Start of the Scan the Device answered, UTC epoch seconds.
+    pub seen_at: u64,
+    /// Round-trip time of the reply in microseconds; `None` when the reply
+    /// matched no request we sent, so no round trip was measured.
+    pub rtt_us: Option<u32>,
+}
+
 /// Seconds since the Unix epoch (UTC) for "now".
 pub fn now_epoch_seconds() -> u64 {
     SystemTime::now()

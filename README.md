@@ -17,7 +17,9 @@ lanlord is a single-segment LAN inventory. It does three things:
    absent from the current scan. Each device is keyed by its MAC address;
    its IP is only the most recent address observed.
 3. **Web UI**: Axum serves HTML (rendered with Maud) with HTMX polling the
-   device table, on one TCP listen address.
+   device table, on one TCP listen address. Opening a row shows that device's
+   week of ARP response times, its presence across scans, and the vendor its
+   MAC prefix belongs to.
 
 Boundaries (these are permanent v1 design decisions, not omissions):
 
@@ -222,7 +224,8 @@ host that will run lanlord, with a real ARP-reachable interface.
    inventory (empty on first run). The process keeps running either way.
 5. Open `http://<this-host-ip>:8080` from another machine on the same LAN.
    The device table lists the hosts that answered the startup ARP scan,
-   keyed by MAC, with first/last seen timestamps.
+   keyed by MAC, with first/last seen timestamps. Click a row to open its
+   detail: vendor, response-time history, and presence across scans.
 6. Wait at least one `scan_interval` (default 300 s) or force a refresh, and
    confirm the table still shows devices and that Presence updates as hosts
    come and go.

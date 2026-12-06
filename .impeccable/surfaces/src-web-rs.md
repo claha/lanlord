@@ -22,8 +22,10 @@ the three integration test files and two unit tests keep their intent.
 
 Proof/content: the persisted inventory itself — hostname, MAC, address,
 first seen, last seen, presence derived from the last scan start, and the
-24-hour arrival count. No invented claims; synthetic data only for review
-captures.
+24-hour arrival count; the opened row adds the vendor the MAC prefix is
+registered to, seven days of per-Scan ARP response times, and the share of
+those Scans the device answered. No invented claims; synthetic data only for
+review captures.
 
 ## Direction contract
 
@@ -56,9 +58,40 @@ seed:a89f183734ea2ffb.
 the finish review, the verdict, DESIGN.md, and every shipping raster carrying
 its provenance.
 
+## Extension contract: the opened row
+
+**THESIS:** Choosing a row folds that device's own timetable out of the
+register in place — vendor, a week of ARP response times and its share of
+scans — refusing the second page or the modal that would take the operator
+away from the board they were reading.
+
+**OWN-WORLD:** Inherited whole: enamel ground, ivory flaps, hairlines, square
+corners, amber only on clock, arrival flag and focus. The band is another
+table row inset to the Device column; its chart is ink and dim ink only, on
+the same 11px caps / 13px data voice.
+
+**STORY:** The operator learns whether a device is merely present or actually
+reliable — how fast it answers, how often it goes quiet, and whose hardware it
+is — without losing the row's neighbours or the scan's freshness.
+
+**FIRST VIEWPORT:** The opened row keeps its tint and shows a `−`; beneath it,
+three facts (vendor, first seen, last seen) over a stats line, then two
+aligned strips: response time on a logarithmic 1–2–5 scale with the range in
+the caption, presence beneath, day markers 7 D → NOW along the foot.
+
+**FORM:** Extension of position 1 (Departure Board); seed:
+seed:a89f183734ea2ffb, inherited from the page's contract.
+
+**FINISH:** unreviewed and undocumented is unfinished; this build ends with
+the finish review, the verdict, DESIGN.md, and every shipping raster carrying
+its provenance.
+
+
 ## Unresolved
 
 - Whether the light appearance ships as an equal-quality daylight board or as
   a reduced fallback; the build should treat it as equal.
 - Copy for a filtered empty state (departed filter with nothing departed) is
   drafted in the build, not yet reviewed by the user.
+- Whether the opened row's chart window (seven days, hourly) is the right one
+  once a real segment has been scanned for longer than a week.

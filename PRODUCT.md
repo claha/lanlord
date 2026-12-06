@@ -56,7 +56,13 @@ JavaScript framework, and no authentication layer to configure.
 - **Web UI**: Axum + Maud server-rendered HTML; HTMX polls the device table
   every 10 s; read-only, with known/present/departed counts, arrivals in the
   last 24 h, relative first/last-seen times, and server-side filter links for
-  all, present, departed, and recent arrivals.
+  all, present, departed, and recent arrivals. Opening a row adds that
+  Device's detail: the vendor behind its MAC prefix, a response-time chart
+  over the last seven days, and its share of Scans answered.
+- **Response history**: each Scan records which Devices answered and how long
+  each ARP reply took, kept for seven days and pruned in the scan
+  transaction. No new traffic: the round trip is measured on the ARP
+  exchange the scanner already performs.
 - Permanent v1 boundaries: one segment only (devices behind a router are
   out of reach), MAC identity (never IP), no authentication, no write
   operations from the UI.

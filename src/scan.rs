@@ -1,4 +1,4 @@
-use crate::db::Db;
+use crate::db::{self, Db};
 use crate::discovery::{self, Discovery, Observation};
 use crate::interface::{format_mac, ipv4_addrs_of, mac_of};
 use crate::model::now_epoch_seconds;
@@ -21,6 +21,7 @@ pub struct ScanContext {
 /// are refreshed on every observation. `now` is the scan's start time and is
 /// recorded as the last scan start time for presence derivation.
 pub async fn run_scan(ctx: &ScanContext, now: u64) -> Result<Vec<Observation>, ScanError> {
+    let started = std::time::Instant::now();
     let observations = ctx.discovery.scan().await.map_err(ScanError::Discovery)?;
 
     let own = match scanner_addresses(&ctx.interface) {
@@ -39,11 +40,19 @@ pub async fn run_scan(ctx: &ScanContext, now: u64) -> Result<Vec<Observation>, S
         .into_iter()
         .filter(|obs| !own.matches(obs))
         .collect::<Vec<_>>();
+    let mut responses = Vec::with_capacity(observations.len());
     for obs in &observations {
         ctx.db
             .upsert_device(&obs.mac, &obs.ip.to_string(), obs.hostname.as_deref(), now)
             .map_err(ScanError::Inventory)?;
+        responses.push(db::Observed {
+            mac: &obs.mac,
+            rtt_us: obs.rtt_us,
+        });
     }
+    ctx.db
+        .record_scan(now, started.elapsed().as_millis() as u64, &responses)
+        .map_err(ScanError::Inventory)?;
     ctx.db
         .set_last_scan_start(now)
         .map_err(ScanError::Inventory)?;
@@ -156,6 +165,7 @@ mod tests {
             mac: Mac::new(mac),
             ip: ip.parse().unwrap(),
             hostname: None,
+            rtt_us: None,
         }
     }
 
@@ -164,6 +174,7 @@ mod tests {
             mac: Mac::new(mac),
             ip: ip.parse().unwrap(),
             hostname: Some(hostname.to_string()),
+            rtt_us: None,
         }
     }
 
@@ -209,6 +220,53 @@ mod tests {
             db.last_scan_start().expect("read succeeds"),
             Some(now),
             "scan start time is recorded in meta"
+        );
+    }
+
+    #[tokio::test]
+    async fn scan_records_its_timeline_row_and_each_measured_reply() {
+        let db = open_temp_db("lanlord.test.scan.history.sqlite");
+        let measured = Observation {
+            mac: Mac::new("aa:bb:cc:dd:ee:01"),
+            ip: "10.0.0.1".parse().unwrap(),
+            hostname: None,
+            rtt_us: Some(900),
+        };
+        let discovery: Arc<dyn Discovery + Send + Sync> =
+            Arc::new(Scripted::new(vec![vec![measured]]));
+        let now = 1_700_000_000;
+        run_scan(&ctx_for(&db, &discovery), now)
+            .await
+            .expect("scan succeeds");
+
+        assert_eq!(
+            db.scan_starts(now).expect("scan timeline reads"),
+            vec![now],
+            "the scan is on the timeline that measures presence"
+        );
+        let responses = db
+            .responses_for(&Mac::new("aa:bb:cc:dd:ee:01"), now)
+            .expect("responses read");
+        assert_eq!(responses.len(), 1);
+        assert_eq!(
+            responses[0].rtt_us,
+            Some(900),
+            "the reply's round trip is stored"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_scan_that_draws_no_reply_still_lands_on_the_timeline() {
+        let db = open_temp_db("lanlord.test.scan.history-quiet.sqlite");
+        let discovery: Arc<dyn Discovery + Send + Sync> = Arc::new(Scripted::new(vec![vec![]]));
+        let now = 1_700_000_000;
+        run_scan(&ctx_for(&db, &discovery), now)
+            .await
+            .expect("an empty scan succeeds");
+        assert_eq!(
+            db.scan_starts(now).expect("scan timeline reads"),
+            vec![now],
+            "a quiet segment is still a scan that ran, so absence has a denominator"
         );
     }
 

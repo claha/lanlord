@@ -13,12 +13,17 @@ use crate::model::Mac;
 use libc::{F_GETFL, F_SETFL, O_NONBLOCK, POLLIN, fcntl, poll, pollfd};
 
 /// One observation from a Scan: a MAC address, the IPv4 address it had at
-/// that moment, and an optional reverse-DNS hostname for that address.
+/// that moment, an optional reverse-DNS hostname for that address, and how
+/// long its ARP reply took.
 #[derive(Clone, Debug)]
 pub struct Observation {
     pub mac: Mac,
     pub ip: Ipv4Addr,
     pub hostname: Option<String>,
+    /// Round-trip time of the ARP reply in microseconds, measured from the
+    /// request we sent to that address. `None` when the reply answered no
+    /// request of ours (a gratuitous ARP, for example).
+    pub rtt_us: Option<u32>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -149,6 +154,7 @@ impl Discovery for ArpDiscovery {
                     mac: obs.mac,
                     ip: obs.ip,
                     hostname,
+                    rtt_us: obs.rtt_us,
                 });
             }
             Ok(named)
@@ -309,8 +315,13 @@ fn sweep(
             frame[32..38].copy_from_slice(&[0u8; 6]); // target hardware address
             // target protocol address filled per target below
 
+            // Each request is stamped as it leaves so a reply's round trip is
+            // measured against its own request, not the start of the sweep.
+            let mut sent: std::collections::HashMap<Ipv4Addr, std::time::Instant> =
+                std::collections::HashMap::with_capacity(targets.len());
             for target in &targets {
                 frame[38..42].copy_from_slice(&target.octets());
+                let sent_at = std::time::Instant::now();
                 let _ = libc::sendto(
                     fd,
                     frame.as_ptr() as *const libc::c_void,
@@ -319,6 +330,7 @@ fn sweep(
                     &dest as *const libc::sockaddr_ll as *const libc::sockaddr,
                     std::mem::size_of::<libc::sockaddr_ll>() as libc::socklen_t,
                 );
+                sent.insert(*target, sent_at);
             }
 
             let mut observations = Vec::new();
@@ -352,6 +364,7 @@ fn sweep(
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
                 );
+                let received_at = std::time::Instant::now();
                 if n < 0 {
                     let error = std::io::Error::last_os_error();
                     if error.kind() == ErrorKind::WouldBlock || error.kind() == ErrorKind::TimedOut
@@ -376,6 +389,12 @@ fn sweep(
                     continue; // never report the scanner itself
                 }
                 let mac_text = interface::format_mac(mac);
+                let rtt_us = sent.get(&ip).map(|sent_at| {
+                    received_at
+                        .duration_since(*sent_at)
+                        .as_micros()
+                        .min(u32::MAX as u128) as u32
+                });
                 if !observations
                     .iter()
                     .any(|obs: &Observation| obs.mac == mac_text.as_str() && obs.ip == ip)
@@ -384,6 +403,7 @@ fn sweep(
                         mac: Mac::new(mac_text),
                         ip,
                         hostname: None,
+                        rtt_us,
                     });
                 }
             }
@@ -480,6 +500,7 @@ mod tests {
             mac: Mac::new("aa:bb:cc:dd:ee:ff"),
             ip: "10.0.0.1".parse().unwrap(),
             hostname: None,
+            rtt_us: None,
         };
         let fake = fake::Scripted::new(vec![vec![observation.clone()], vec![]]);
         let first = fake.scan().await.expect("first scan succeeds");

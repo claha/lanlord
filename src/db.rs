@@ -7,7 +7,17 @@ use thiserror::Error;
 
 use crate::model;
 
-const MIGRATIONS: &[(&str, &str)] = &[("0001", include_str!("../migrations/0001_init.sql"))];
+const MIGRATIONS: &[(&str, &str)] = &[
+    ("0001", include_str!("../migrations/0001_init.sql")),
+    ("0002", include_str!("../migrations/0002_history.sql")),
+];
+
+/// One Device's ARP reply, ready to persist alongside its Scan: which Device
+/// answered and how quickly the reply came back.
+pub struct Observed<'a> {
+    pub mac: &'a model::Mac,
+    pub rtt_us: Option<u32>,
+}
 
 /// An open SQLite database, with migrations applied and WAL mode on.
 ///
@@ -111,6 +121,94 @@ impl Db {
         )
         .map_err(DbError::Write)?;
         Ok(())
+    }
+
+    /// Record one completed Scan: its start time, how long it took, and which
+    /// Devices answered. History older than [`model::HISTORY_RETENTION_SECONDS`]
+    /// is pruned in the same transaction, so the history tables stay bounded
+    /// without a separate maintenance job.
+    pub fn record_scan(
+        &self,
+        started_at: u64,
+        duration_ms: u64,
+        responses: &[Observed<'_>],
+    ) -> Result<(), DbError> {
+        let mut conn = self
+            .conn
+            .lock()
+            .expect("database connection mutex is not poisoned");
+        let tx = conn.transaction().map_err(DbError::Write)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO scans (started_at, duration_ms) VALUES (?1, ?2)",
+            (started_at as i64, duration_ms as i64),
+        )
+        .map_err(DbError::Write)?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT OR REPLACE INTO responses (mac, seen_at, rtt_us) VALUES (?1, ?2, ?3)",
+                )
+                .map_err(DbError::Write)?;
+            for response in responses {
+                stmt.execute((
+                    response.mac.as_ref(),
+                    started_at as i64,
+                    response.rtt_us.map(|rtt_us| rtt_us as i64),
+                ))
+                .map_err(DbError::Write)?;
+            }
+        }
+        let cutoff = started_at.saturating_sub(model::HISTORY_RETENTION_SECONDS) as i64;
+        tx.execute("DELETE FROM responses WHERE seen_at < ?1", [cutoff])
+            .map_err(DbError::Write)?;
+        tx.execute("DELETE FROM scans WHERE started_at < ?1", [cutoff])
+            .map_err(DbError::Write)?;
+        tx.commit().map_err(DbError::Write)
+    }
+
+    /// Every Scan start time at or after `since`, oldest first. The denominator
+    /// for a Device's presence: a Scan that ran and drew no reply is absence.
+    pub fn scan_starts(&self, since: u64) -> Result<Vec<u64>, DbError> {
+        let conn = self
+            .conn
+            .lock()
+            .expect("database connection mutex is not poisoned");
+        let mut stmt = conn
+            .prepare("SELECT started_at FROM scans WHERE started_at >= ?1 ORDER BY started_at")
+            .map_err(DbError::Query)?;
+        let rows = stmt
+            .query_map([since as i64], |row| row.get::<_, i64>(0))
+            .map_err(DbError::Query)?;
+        rows.map(|row| row.map(|started_at| started_at as u64))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(DbError::Query)
+    }
+
+    /// The responses recorded for `mac` at or after `since`, oldest first.
+    pub fn responses_for(
+        &self,
+        mac: &model::Mac,
+        since: u64,
+    ) -> Result<Vec<model::Response>, DbError> {
+        let conn = self
+            .conn
+            .lock()
+            .expect("database connection mutex is not poisoned");
+        let mut stmt = conn
+            .prepare(
+                "SELECT seen_at, rtt_us FROM responses
+                 WHERE mac = ?1 AND seen_at >= ?2 ORDER BY seen_at",
+            )
+            .map_err(DbError::Query)?;
+        let rows = stmt
+            .query_map((mac.as_ref(), since as i64), |row| {
+                Ok(model::Response {
+                    seen_at: row.get::<_, i64>(0)? as u64,
+                    rtt_us: row.get::<_, Option<i64>>(1)?.map(|rtt_us| rtt_us as u32),
+                })
+            })
+            .map_err(DbError::Query)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(DbError::Query)
     }
 
     /// Record the start time of the most recent Scan in the `meta` table.
@@ -322,6 +420,70 @@ mod tests {
         );
         assert_eq!(devices[0].ip, "10.0.0.2", "ip is still refreshed");
         assert_eq!(devices[0].last_seen, later, "last seen is still refreshed");
+    }
+
+    #[test]
+    fn record_scan_keeps_responses_and_prunes_only_history_past_retention() {
+        let db = open_test_db("lanlord.test.db.record-scan.sqlite");
+        let mac = model::Mac::new("aa:bb:cc:dd:ee:ff");
+        let now = 1_700_000_000;
+        db.record_scan(
+            now,
+            120,
+            &[Observed {
+                mac: &mac,
+                rtt_us: Some(420),
+            }],
+        )
+        .expect("scan is recorded");
+
+        assert_eq!(
+            db.scan_starts(now).expect("scan starts read"),
+            vec![now],
+            "the scan timeline records when the scan ran"
+        );
+        let responses = db.responses_for(&mac, now).expect("responses read");
+        assert_eq!(responses.len(), 1, "one reply is recorded");
+        assert_eq!(responses[0].seen_at, now);
+        assert_eq!(
+            responses[0].rtt_us,
+            Some(420),
+            "the measured round trip is kept"
+        );
+
+        // A scan far enough in the future prunes both tables in one go.
+        let later = now + model::HISTORY_RETENTION_SECONDS + 1;
+        db.record_scan(later, 90, &[])
+            .expect("later scan is recorded");
+        assert_eq!(
+            db.scan_starts(0).expect("scan starts read"),
+            vec![later],
+            "scans older than the retention window are pruned"
+        );
+        assert!(
+            db.responses_for(&mac, 0)
+                .expect("responses read")
+                .is_empty(),
+            "responses older than the retention window are pruned"
+        );
+    }
+
+    #[test]
+    fn record_scan_keeps_a_reply_that_measured_no_round_trip() {
+        let db = open_test_db("lanlord.test.db.record-scan-no-rtt.sqlite");
+        let mac = model::Mac::new("aa:bb:cc:dd:ee:ff");
+        let now = 1_700_000_000;
+        db.record_scan(
+            now,
+            80,
+            &[Observed {
+                mac: &mac,
+                rtt_us: None,
+            }],
+        )
+        .expect("scan is recorded");
+        let responses = db.responses_for(&mac, now).expect("responses read");
+        assert_eq!(responses[0].rtt_us, None, "an unmeasured reply stays NULL");
     }
 
     #[test]

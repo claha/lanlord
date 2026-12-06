@@ -513,7 +513,7 @@ fn render_status_strip(inventory: &Inventory, health: &ScanHealth, filter: Filte
             }
             @if let Some(seconds) = health.next_scan_in() {
                 span .strip-eta {
-                    "next scan in " (scan_age(seconds))
+                    "next scan " (scan_eta(seconds))
                 }
             }
             span .strip-count {
@@ -573,9 +573,9 @@ fn page_css() -> Markup {
         .masthead{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;\
         padding-bottom:14px;border-bottom:1px solid var(--rule-strong)}\
         .wordmark{margin:0;font-size:20px;font-weight:700;letter-spacing:.34em;text-transform:uppercase}\
-        .segment{margin:8px 0 0;font-family:var(--mono);font-size:12px;letter-spacing:.03em;color:var(--text-dim)}\
+        .segment{margin:8px 0 0;font-family:var(--mono);font-weight:500;font-size:12px;letter-spacing:.03em;color:var(--text-dim)}\
         .clock{margin:0;text-align:right;font-family:var(--mono);color:var(--amber)}\
-        .clock-value{display:block;font-size:26px;line-height:1}\
+        .clock-value{display:block;font-size:26px;font-weight:700;line-height:1}\
         .clock-label{display:block;margin-top:4px;font-size:11px;letter-spacing:.12em;\
         text-transform:uppercase;color:var(--text-dim)}\
         .figures{display:grid;grid-template-columns:repeat(4,1fr);margin:0;border-bottom:1px solid var(--rule)}\
@@ -614,17 +614,17 @@ fn page_css() -> Markup {
         tr.row:hover td{background:var(--row-hover)}\
         .col-time{width:96px;font-family:var(--mono);font-size:13px;letter-spacing:.03em}\
         .col-device{width:auto;min-width:240px;white-space:normal}\
-        .col-addr{text-align:right;font-family:var(--mono);font-size:12.5px;color:var(--text-dim)}\
-        .col-first{width:120px;text-align:right;font-family:var(--mono);font-size:12.5px;color:var(--text-dim)}\
+        .col-addr{text-align:right;font-family:var(--mono);font-size:13px;color:var(--text-dim)}\
+        .col-first{width:120px;text-align:right;font-family:var(--mono);font-size:13px;color:var(--text-dim)}\
         .col-state{width:120px;text-align:right}\
         .device-name{font-size:15px;font-weight:600}\
         .device-name.no-name{font-weight:400;font-style:italic;color:var(--text-dim)}\
         .device-mac{display:block;margin-top:3px;font-family:var(--mono);font-size:11px;\
         letter-spacing:.04em;color:var(--text-dim)}\
         .device-addr{display:none}\
-        .flag{display:inline-block;margin-left:8px;padding:1px 6px;border:1px solid var(--amber);\
-        color:var(--amber);font-family:var(--mono);font-size:11px;letter-spacing:.1em;\
-        text-transform:uppercase;vertical-align:1px}\
+        .flag{display:inline-block;margin-left:8px;padding:1px 6px;\
+        color:var(--amber);font-family:var(--mono);font-size:11px;\
+        letter-spacing:.12em;text-transform:uppercase;vertical-align:1px}\
         .flap{display:inline-block;padding:4px 10px;background-color:var(--flap-bg);color:var(--flap-ink);\
         background-image:linear-gradient(transparent 48%,var(--seam) 48%,var(--seam) 52%,transparent 52%);\
         font-family:var(--mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase}\
@@ -696,6 +696,26 @@ fn scan_age(age_seconds: u64) -> String {
         return format!("{hours} h ago");
     }
     format!("{} d ago", hours / 24)
+}
+
+/// Seconds until the next scan, phrased as a countdown: "in 45 s", "in 5 min",
+/// "in 2 h", "in 1 d". Zero reads "due" rather than "in 0 s".
+fn scan_eta(seconds: u64) -> String {
+    if seconds == 0 {
+        return "due".to_string();
+    }
+    if seconds < 60 {
+        return format!("in {seconds} s");
+    }
+    let minutes = seconds / 60;
+    if minutes < 60 {
+        return format!("in {minutes} min");
+    }
+    let hours = minutes / 60;
+    if hours < 48 {
+        return format!("in {hours} h");
+    }
+    format!("in {} d", hours / 24)
 }
 
 /// ISO-8601 UTC rendering of `epoch_seconds`, a machine readable absolute
@@ -897,6 +917,16 @@ mod tests {
         assert_eq!(scan_age(3_600), "1 h ago");
         assert_eq!(scan_age(7_200), "2 h ago");
         assert_eq!(scan_age(3 * 86_400), "3 d ago");
+    }
+
+    #[test]
+    fn scan_eta_counts_down_to_due() {
+        assert_eq!(scan_eta(0), "due");
+        assert_eq!(scan_eta(45), "in 45 s");
+        assert_eq!(scan_eta(60), "in 1 min");
+        assert_eq!(scan_eta(300), "in 5 min");
+        assert_eq!(scan_eta(3_600), "in 1 h");
+        assert_eq!(scan_eta(3 * 86_400), "in 3 d");
     }
 
     #[tokio::test]
